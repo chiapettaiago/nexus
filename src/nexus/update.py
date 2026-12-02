@@ -80,14 +80,18 @@ def available(origin: Origin | None = None) -> tuple[Origin, str] | None:
 
 
 def install(origin: Origin, commit: str, timeout: int = 600) -> bool:
-    """Instala o commit exato no ambiente atual (pip; uv como alternativa para ambientes sem pip)."""
+    """Instala o commit exato no ambiente atual. A versão do pacote não muda entre commits, então o pip
+    precisa de --force-reinstall (só do pacote); um segundo passo completa dependências novas."""
     spec = f"{PACKAGE}{EXTRAS} @ git+{origin.url}@{commit}"
-    attempts = [[sys.executable, "-m", "pip", "install", "--quiet", "--upgrade", spec]]
+    py = [sys.executable, "-m", "pip", "install", "--quiet"]
+    attempts = [[py + ["--force-reinstall", "--no-deps", spec], py + ["--upgrade", spec]]]
     if uv := shutil.which("uv"):
-        attempts.append([uv, "pip", "install", "--quiet", "--python", sys.executable, "--upgrade", spec])
-    for argv in attempts:
+        uvpip = [uv, "pip", "install", "--quiet", "--python", sys.executable]
+        attempts.append([uvpip + ["--reinstall-package", PACKAGE, "--upgrade", spec]])
+    for steps in attempts:
         try:
-            if subprocess.run(argv, capture_output=True, timeout=timeout, check=False, env=GIT_ENV).returncode == 0:
+            if all(subprocess.run(argv, capture_output=True, timeout=timeout, check=False,
+                                  env=GIT_ENV).returncode == 0 for argv in steps):
                 return True
         except (OSError, subprocess.SubprocessError):
             continue

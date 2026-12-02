@@ -55,7 +55,10 @@ def test_install_pins_commit(monkeypatch):
     monkeypatch.setattr(up.subprocess, "run", lambda argv, **k: calls.append(argv) or SimpleNamespace(returncode=1 if len(calls) == 1 else 0))
     monkeypatch.setattr(up.shutil, "which", lambda n: "/bin/uv")
     assert up.install(ORIGIN, SHA_B)  # pip falha, uv funciona
-    assert f"@{SHA_B}" in calls[0][-1] and calls[1][0] == "/bin/uv"
+    assert "--force-reinstall" in calls[0] and f"@{SHA_B}" in calls[0][-1] and calls[1][0] == "/bin/uv"
+    calls.clear()
+    monkeypatch.setattr(up.subprocess, "run", lambda argv, **k: calls.append(argv) or SimpleNamespace(returncode=0))
+    assert up.install(ORIGIN, SHA_B) and len(calls) == 2  # reinstala o pacote e completa dependências
 
 
 def test_update_mode(tmp_path, monkeypatch):

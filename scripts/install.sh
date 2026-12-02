@@ -107,6 +107,8 @@ if [ ! -f "$venv_dir/pyvenv.cfg" ]; then
         exit 1
     }
 fi
+# A versão do pacote não muda entre commits: sem --force-reinstall o pip trataria uma versão antiga como atual.
+"$venv_dir/bin/python" -m pip install --force-reinstall --no-deps "$source_spec"
 "$venv_dir/bin/python" -m pip install --upgrade "$source_spec"
 [ -x "$venv_dir/bin/nexus" ] || { echo "O executável não foi criado." >&2; exit 1; }
 [ -L "$link" ] || ln -s "$venv_dir/bin/nexus" "$link"
