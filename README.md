@@ -6,14 +6,14 @@ Fundação inicial de um CLI multiprovedor para conversas e seleção de modelos
 
 ### A partir do GitHub (qualquer máquina)
 
-Requer Linux ou macOS, Python 3.12+ com `venv` e `git`. Substitua `DONO/REPO` pelo seu repositório:
+Requer Linux ou macOS, Python 3.12+ com `venv` e `git`. Substitua `chiapettaiago/nexus` pelo seu repositório:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/DONO/REPO/main/scripts/install.sh | sh -s -- --repo DONO/REPO
+curl -fsSL https://raw.githubusercontent.com/chiapettaiago/nexus/main/scripts/install.sh | sh -s -- --repo chiapettaiago/nexus
 # versão fixa: acrescente --ref v0.1.0 (tag, branch ou commit)
 ```
 
-Ou, com um gerenciador de ferramentas: `pipx install 'nexus-agent-cli[openai,anthropic] @ git+https://github.com/DONO/REPO.git'` (ou `uv tool install`). Para atualizar, repita o comando. Repositório privado exige credenciais git já configuradas na máquina (o `curl` do script também precisa de acesso; nesse caso clone e rode `./scripts/install.sh --repo DONO/REPO`). Em cada máquina ainda é preciso criar `~/.config/nexus/models.toml` e rodar `nexus auth login openai|anthropic`; chaves e configuração não vêm com a instalação. Revise o script antes de executar um `curl | sh`.
+Ou, com um gerenciador de ferramentas: `pipx install 'nexus-agent-cli[openai,anthropic] @ git+https://github.com/chiapettaiago/nexus.git'` (ou `uv tool install`). Para atualizar, repita o comando. Repositório privado exige credenciais git já configuradas na máquina (o `curl` do script também precisa de acesso; nesse caso clone e rode `./scripts/install.sh --repo chiapettaiago/nexus`). Em cada máquina ainda é preciso criar `~/.config/nexus/models.toml` e rodar `nexus auth login openai|anthropic`; chaves e configuração não vêm com a instalação. Revise o script antes de executar um `curl | sh`.
 
 ### A partir de uma cópia local
 

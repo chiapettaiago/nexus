@@ -5,10 +5,10 @@ set -eu
 usage() {
     cat <<'HELP'
 Uso: ./scripts/install.sh [--prefix DIRETÓRIO] [--python EXECUTÁVEL]
-                         [--repo DONO/REPOSITÓRIO [--ref TAG|BRANCH|COMMIT]] [--help]
+                         [--repo chiapettaiago/nexusSITÓRIO [--ref TAG|BRANCH|COMMIT]] [--help]
 
 Com --repo (ou NEXUS_REPO), instala direto do GitHub, sem copiar o projeto:
-  curl -fsSL https://raw.githubusercontent.com/DONO/REPO/main/scripts/install.sh | sh -s -- --repo DONO/REPO
+  curl -fsSL https://raw.githubusercontent.com/chiapettaiago/nexus/main/scripts/install.sh | sh -s -- --repo chiapettaiago/nexus
 Requer git no PATH. Para repositório privado, use credenciais git configuradas.
 
 Por padrão instala em ~/.local/share/nexus-cli e cria ~/.local/bin/nexus.
@@ -35,7 +35,7 @@ done
 
 if [ -n "$repo" ]; then
     case "$repo" in
-        */*) ;; *) echo "Use --repo no formato DONO/REPOSITÓRIO." >&2; exit 2 ;;
+        */*) ;; *) echo "Use --repo no formato chiapettaiago/nexusSITÓRIO." >&2; exit 2 ;;
     esac
     case "$repo$ref" in
         *[!A-Za-z0-9._/@-]*) echo "Valores inválidos em --repo/--ref." >&2; exit 2 ;;
@@ -45,7 +45,7 @@ if [ -n "$repo" ]; then
 else
     script_dir=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
     project_dir=$(CDPATH= cd -- "$script_dir/.." && pwd)
-    [ -f "$project_dir/pyproject.toml" ] || { echo "Projeto não encontrado: $project_dir. Use --repo DONO/REPOSITÓRIO." >&2; exit 1; }
+    [ -f "$project_dir/pyproject.toml" ] || { echo "Projeto não encontrado: $project_dir. Use --repo chiapettaiago/nexusSITÓRIO." >&2; exit 1; }
     source_spec="$project_dir[openai,anthropic]"
 fi
 command -v "$python_cmd" >/dev/null 2>&1 || { echo "Python não encontrado: $python_cmd" >&2; exit 1; }
