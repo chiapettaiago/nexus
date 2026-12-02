@@ -55,13 +55,26 @@ if [ -n "$python_cmd" ]; then
     ok_python "$python_cmd" || { echo "$python_cmd não existe ou não é Python 3.12+ com venv." >&2; exit 1; }
 else
     # Usa o primeiro Python adequado já instalado, do mais novo ao mais antigo.
-    for candidate in python3.15 python3.14 python3.13 python3.12 python3 python; do
-        if ok_python "$candidate"; then python_cmd=$candidate; break; fi
-    done
+    if [ -z "${NEXUS_USE_UV:-}" ]; then
+        for candidate in python3.15 python3.14 python3.13 python3.12 python3 python; do
+            if ok_python "$candidate"; then python_cmd=$candidate; break; fi
+        done
+    fi
     if [ -z "$python_cmd" ]; then
-        echo "Nenhum Python 3.12+ com suporte a venv foi encontrado no PATH (procurado: python3.15 a python3.12, python3, python)." >&2
-        echo "Instale um pelo gerenciador de pacotes ou informe o caminho com --python." >&2
-        exit 1
+        # Sem Python adequado: baixa um gerenciado pelo uv (astral.sh), só para este usuário e sem root.
+        : "${HOME:?HOME deve estar definido}"
+        command -v curl >/dev/null 2>&1 || { echo "Nenhum Python 3.12+ encontrado e curl ausente para obter um. Instale Python 3.12+ ou use --python." >&2; exit 1; }
+        uv_dir=${XDG_DATA_HOME:-$HOME/.local/share}/nexus-cli-python
+        echo "Nenhum Python 3.12+ encontrado. Configurando um Python 3.12 gerenciado (uv, astral.sh) em $uv_dir ..."
+        mkdir -p "$uv_dir"
+        if [ ! -x "$uv_dir/bin/uv" ]; then
+            curl -LsSf https://astral.sh/uv/install.sh | UV_INSTALL_DIR="$uv_dir/bin" UV_NO_MODIFY_PATH=1 sh >/dev/null || {
+                echo "Falha ao obter o uv. Instale Python 3.12+ pelo gerenciador de pacotes ou use --python." >&2; exit 1; }
+        fi
+        UV_PYTHON_INSTALL_DIR="$uv_dir/python" "$uv_dir/bin/uv" python install 3.12 >/dev/null || {
+            echo "Falha ao baixar o Python 3.12." >&2; exit 1; }
+        python_cmd=$(UV_PYTHON_INSTALL_DIR="$uv_dir/python" "$uv_dir/bin/uv" python find 3.12) || exit 1
+        ok_python "$python_cmd" || { echo "O Python baixado não tem suporte a venv." >&2; exit 1; }
     fi
     echo "Usando $python_cmd ($("$python_cmd" -c 'import sys; print(sys.version.split()[0])'))."
 fi
