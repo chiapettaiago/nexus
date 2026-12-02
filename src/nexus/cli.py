@@ -19,6 +19,7 @@ from rich.panel import Panel
 from rich.text import Text
 
 from nexus import __version__
+from nexus import update as updater
 from nexus.agent import Approval, Permissions, run_agent
 from nexus.core import (
     CLASSIFIER_PROMPT,
@@ -78,6 +79,43 @@ def load_budget() -> Budget:
         return Budget()
     with path.open("rb") as file:
         return Budget.model_validate(tomllib.load(file).get("budget", {}))
+
+
+def update_mode() -> str:
+    """auto (padrão), notify ou off; NEXUS_UPDATE tem prioridade sobre [update] mode em models.toml."""
+    mode = os.environ.get("NEXUS_UPDATE", "").strip().lower()
+    if not mode:
+        path = Path(os.environ.get("XDG_CONFIG_HOME", Path.home() / ".config")) / "nexus" / "models.toml"
+        try:
+            with path.open("rb") as file:
+                mode = str(tomllib.load(file).get("update", {}).get("mode", "auto")).lower()
+        except (OSError, ValueError):
+            mode = "auto"
+    return mode if mode in {"auto", "notify", "off"} else "auto"
+
+
+def auto_update() -> None:
+    """Verifica no máximo uma vez por dia ao abrir o chat; nunca bloqueia nem derruba o uso por falha de rede."""
+    if os.environ.get("NEXUS_UPDATED") or not (sys.stdin.isatty() and sys.stdout.isatty()):
+        return
+    mode = update_mode()
+    if mode == "off" or not updater.due():
+        return
+    found = updater.available()
+    updater.mark_checked()
+    if not found:
+        return
+    origin, commit = found
+    if mode == "notify":
+        console.print(f"[yellow]Há uma atualização do Nexus ({commit[:7]}). Execute: nexus update[/yellow]")
+        return
+    console.print(f"[dim]Atualizando o Nexus {origin.commit[:7]} → {commit[:7]} ...[/dim]")
+    if not updater.install(origin, commit):
+        console.print("[yellow]Não foi possível atualizar agora; continuando com a versão atual. Tente: nexus update[/yellow]")
+        return
+    console.print("[green]Nexus atualizado; reiniciando.[/green]")
+    os.environ["NEXUS_UPDATED"] = "1"  # evita laço de reinício
+    os.execv(sys.executable, [sys.executable, "-m", "nexus", *sys.argv[1:]])
 
 
 def select(prompt: str, mode: str, provider: str | None, model: str | None):
@@ -182,6 +220,36 @@ def agent_command(prompt: str, agent: str = "auto"):
         raise typer.Exit(1) from None
     if result:
         raise typer.Exit(result if 0 < result < 126 else 1)
+
+
+@app.command("update")
+def update_command(check: Annotated[bool, typer.Option("--check", help="Só verifica, sem instalar.")] = False):
+    """Verifica e instala a versão mais recente do repositório de origem."""
+    origin = updater.installed_origin()
+    if origin is None:
+        typer.echo("Esta instalação não veio de um repositório Git (cópia local ou modo de desenvolvimento). "
+                   "Reinstale com scripts/install.sh --repo DONO/REPO para receber atualizações.", err=True)
+        raise typer.Exit(1)
+    if origin.pinned:
+        typer.echo("Instalação fixada em uma versão específica (--ref); não será atualizada automaticamente. "
+                   "Reinstale com outro --ref ou sem --ref para seguir a branch principal.")
+        return
+    head = updater.remote_head(origin.url)
+    if head is None:
+        typer.echo("Não foi possível consultar o repositório (rede, credenciais ou proxy).", err=True)
+        raise typer.Exit(1)
+    updater.mark_checked()
+    if head == origin.commit:
+        typer.echo(f"Nexus já está atualizado ({head[:7]}).")
+        return
+    typer.echo(f"Atualização disponível: {origin.commit[:7]} → {head[:7]}.")
+    if check:
+        return
+    if updater.install(origin, head):
+        typer.echo("Atualizado. A nova versão vale a partir da próxima execução.")
+    else:
+        typer.echo("Falha ao instalar a atualização; a versão atual foi mantida.", err=True)
+        raise typer.Exit(1)
 
 
 @app.command()
@@ -458,6 +526,7 @@ def chat(provider: str | None = None, model: str | None = None, mode: str = "aut
          max_cost: Annotated[float | None, typer.Option(min=0.0001, help="Limite de custo da sessão em USD (exige preços em models.toml).")] = None,
          max_request_cost: Annotated[float | None, typer.Option(min=0.0001, help="Limite de custo por pedido em USD.")] = None,
          approve: Annotated[str, typer.Option(help="ask: pergunta edições e comandos; edits: aprova edições; all: aprova tudo (use com cuidado).")] = "ask"):
+    auto_update()
     if mode == "multi":
         console.print("Use nexus run --mode multi para tarefas em múltiplas etapas.")
         raise typer.Exit(1)

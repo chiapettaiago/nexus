@@ -52,7 +52,13 @@ pipx install 'nexus-agent-cli[openai,anthropic] @ git+https://github.com/chiapet
 uv tool install 'nexus-agent-cli[openai,anthropic] @ git+https://github.com/chiapettaiago/nexus.git'
 ```
 
-**Atualizar**: repita o comando de instalação (o script usa `pip install --upgrade`; com pipx, `pipx reinstall nexus-agent-cli`). As sessões e configurações são preservadas.
+**Atualizações automáticas**: instalações feitas do GitHub se atualizam sozinhas. Ao abrir o chat em um terminal interativo, no máximo uma vez a cada 24 h, o Nexus consulta o `HEAD` do repositório de origem (`git ls-remote`, sem baixar nada); havendo commit novo, instala exatamente esse commit no próprio ambiente (`pip`, ou `uv pip` se o ambiente não tiver `pip`) e reinicia mantendo os mesmos argumentos. Falhas de rede, credenciais ou instalação nunca impedem o uso: ele avisa e segue com a versão atual.
+- Comandos: `nexus update` (verifica e instala) e `nexus update --check` (só verifica).
+- Modo: `auto` (padrão), `notify` (apenas avisa) ou `off`, em `models.toml` (`[update]` com `mode = "notify"`) ou pela variável `NEXUS_UPDATE`.
+- Não atualizam: instalações com `--ref` (versão fixada), cópias locais e `pip install -e`; também não rodam em comandos não interativos (`run`, `--json`, scripts).
+- Segurança: o código novo vem do repositório registrado na instalação e é executado sem revisão. Quem controla o repositório controla as máquinas que o seguem; proteja a branch principal e use `notify` ou `off` onde isso não for aceitável. Não há verificação de assinatura dos commits.
+
+**Atualizar manualmente**: repita o comando de instalação (o script usa `pip install --upgrade`; com pipx, `pipx reinstall nexus-agent-cli`). As sessões e configurações são preservadas.
 
 **Desinstalar**: `rm ~/.local/bin/nexus && rm -rf ~/.local/share/nexus-cli`. Sessões (`~/.local/share/nexus`), configuração (`~/.config/nexus`) e chaves no cofre não são removidas; use `nexus auth logout openai|anthropic` antes, se desejar.
 
