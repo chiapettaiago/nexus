@@ -46,6 +46,10 @@ class Model(BaseModel):
     latency: float = Field(default=0.5, ge=0, le=1)
     cost: float | None = Field(default=None, ge=0, le=1)
     capabilities: set[str] = Field(default_factory=set)
+    # Preços em USD por 1 milhão de tokens, informados pelo usuário (o Nexus não os inventa).
+    input_price: float | None = Field(default=None, ge=0)
+    output_price: float | None = Field(default=None, ge=0)
+    cached_input_price: float | None = Field(default=None, ge=0)
 
 
 class Decision(BaseModel):
@@ -106,6 +110,28 @@ class Usage(BaseModel):
     input_tokens: int | None = None
     output_tokens: int | None = None
     cached_input_tokens: int | None = None
+
+
+def estimate_cost(model: Model, usage: Usage | None) -> float | None:
+    """Custo estimado em USD; None se faltarem preços ou métricas. Estimativa: não inclui
+    sobretaxas de escrita de cache nem descontos de lote, e pode divergir da fatura."""
+    if (usage is None or model.input_price is None or model.output_price is None
+            or usage.input_tokens is None or usage.output_tokens is None):
+        return None
+    cached = min(usage.cached_input_tokens or 0, usage.input_tokens)
+    cached_price = model.cached_input_price if model.cached_input_price is not None else model.input_price
+    return ((usage.input_tokens - cached) * model.input_price + cached * cached_price
+            + usage.output_tokens * model.output_price) / 1_000_000
+
+
+class Budget(BaseModel):
+    """Limites em USD; None = sem limite."""
+    session_usd: float | None = Field(default=None, gt=0)
+    request_usd: float | None = Field(default=None, gt=0)
+
+
+def money(value: float | None) -> str:
+    return "indisponível" if value is None else f"US$ {value:.4f}"
 
 
 class Completion(BaseModel):
@@ -301,9 +327,11 @@ class Store:
         self.db.executescript("""
         CREATE TABLE IF NOT EXISTS sessions (id TEXT PRIMARY KEY, workspace TEXT NOT NULL, created REAL NOT NULL);
         CREATE TABLE IF NOT EXISTS messages (id INTEGER PRIMARY KEY, session_id TEXT NOT NULL REFERENCES sessions(id), role TEXT NOT NULL, content TEXT NOT NULL);
-        CREATE TABLE IF NOT EXISTS usage_records (id INTEGER PRIMARY KEY, session_id TEXT NOT NULL REFERENCES sessions(id), input_tokens INTEGER, output_tokens INTEGER, cached_input_tokens INTEGER);
+        CREATE TABLE IF NOT EXISTS usage_records (id INTEGER PRIMARY KEY, session_id TEXT NOT NULL REFERENCES sessions(id), input_tokens INTEGER, output_tokens INTEGER, cached_input_tokens INTEGER, cost REAL);
         CREATE TABLE IF NOT EXISTS agent_messages (id INTEGER PRIMARY KEY, session_id TEXT NOT NULL REFERENCES sessions(id), data TEXT NOT NULL);
         """)
+        if "cost" not in {row[1] for row in self.db.execute("PRAGMA table_info(usage_records)")}:
+            self.db.execute("ALTER TABLE usage_records ADD COLUMN cost REAL")  # bancos anteriores
         self.db.execute("PRAGMA foreign_keys=ON")
         self.db.commit()
 
@@ -331,11 +359,17 @@ class Store:
         rows = self.db.execute("SELECT data FROM agent_messages WHERE session_id=? ORDER BY id", (session,))
         return [json.loads(data) for (data,) in rows]
 
-    def add_usage(self, session: str, usage: Usage | None) -> None:
-        self.db.execute("INSERT INTO usage_records(session_id, input_tokens, output_tokens, cached_input_tokens) VALUES (?, ?, ?, ?)",
+    def add_usage(self, session: str, usage: Usage | None, cost: float | None = None) -> None:
+        self.db.execute("INSERT INTO usage_records(session_id, input_tokens, output_tokens, cached_input_tokens, cost) VALUES (?, ?, ?, ?, ?)",
                         (session, usage.input_tokens if usage else None, usage.output_tokens if usage else None,
-                         usage.cached_input_tokens if usage else None))
+                         usage.cached_input_tokens if usage else None, cost))
         self.db.commit()
+
+    def cost_summary(self, session: str) -> tuple[float, int]:
+        """(custo total conhecido em USD, requisições sem custo calculável)."""
+        row = self.db.execute("SELECT COALESCE(SUM(cost), 0), COUNT(*) - COUNT(cost) FROM usage_records WHERE session_id=?",
+                              (session,)).fetchone()
+        return (row[0], row[1])
 
     def usage_summary(self, session: str) -> tuple[int, int, int, int, int]:
         row = self.db.execute("SELECT COUNT(*), COUNT(input_tokens), SUM(input_tokens), SUM(output_tokens), SUM(cached_input_tokens) FROM usage_records WHERE session_id=?", (session,)).fetchone()

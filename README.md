@@ -144,6 +144,28 @@ uv run mypy src
 
 Os adaptadores usam as interfaces oficiais [Responses API](https://platform.openai.com/docs/api-reference/responses) e [Anthropic Messages SDK](https://platform.claude.com/docs/en/api/sdks/python). Chamadas reais podem gerar cobrança. Testes locais usam mocks.
 
+## Controle de custos
+
+O Nexus calcula o custo estimado de cada resposta a partir dos tokens informados pelo provedor e de **preços que você informa** (ele não embute tabelas de preço, que mudam). Em `models.toml`, por modelo, em USD por 1 milhão de tokens (consulte a página de preços do provedor):
+
+```toml
+[[models]]
+id = "claude-sonnet-5-5"
+provider = "anthropic"
+context_window = 1000000
+input_price = 3.00         # entrada
+output_price = 15.00       # saída
+cached_input_price = 0.30  # opcional; sem ele, a entrada em cache usa input_price
+
+[budget]                   # opcional; sem limites por padrão
+session_usd = 5.00         # teto por sessão
+request_usd = 1.00         # teto por pedido do agente
+```
+
+- Após cada resposta aparecem o custo da requisição e o total da sessão; `/usage` e `/budget` mostram o acumulado e os limites, e o custo fica gravado no banco da sessão. A chamada do classificador de modelo também é contada. `nexus run --json` inclui `cost_usd`.
+- Limites: `--max-cost` e `--max-request-cost` na linha de comando, ou `/budget session N|off` e `/budget request N|off` durante a conversa (valem só para aquela conversa). Ao atingir o limite do pedido ou da sessão, o agente para ao fim do passo atual, o histórico é salvo e o motivo é informado; com a sessão esgotada, novos pedidos são recusados até você aumentar o limite.
+- Limitações: é uma estimativa, não a fatura. Os limites só se aplicam a modelos com preço configurado (o Nexus avisa quando não há), e são checados entre os passos do agente, então um único passo pode ultrapassar o limite. Não incluem sobretaxa de escrita de cache, descontos de lote nem custos do Codex/Claude Code delegados. Requisições sem preço ou sem métricas ficam fora do total e são contadas à parte.
+
 ## Consumo de tokens e contexto
 
 Após cada resposta, o Nexus exibe os tokens informados pelo provedor: entrada total, saída e entrada lida do cache quando disponível. O consumo do mock é indisponível. A resposta JSON de `nexus run --json` inclui `usage`; `null` significa indisponível, não zero. Na conversa, `/usage` mostra totais acumulados da sessão apenas para chamadas com métricas disponíveis, inclusive após retomá-la. Custos monetários não são calculados. As respostas de texto são exibidas em streaming; o consumo aparece após a resposta, quando o provedor disponibiliza as métricas. `nexus run --json` aguarda a resposta completa para preservar um único objeto JSON.

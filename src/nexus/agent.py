@@ -72,6 +72,7 @@ def run_agent(
     on_text: Callable[[str], None] | None = None,
     on_tool: Callable[[Tool, dict[str, object]], None] | None = None,
     max_steps: int = 40,
+    limit: Callable[[Usage], str | None] | None = None,
 ) -> tuple[list[AgentMessage], Usage]:
     """Executa um pedido. Devolve as novas mensagens (a persistir só em caso de sucesso) e o uso somado."""
     system = build_system(root)
@@ -92,6 +93,11 @@ def run_agent(
         for call in step.tool_calls:
             results.append(_execute(call.id, call.name, call.args, root, tools, permissions, on_tool))
         new.append({"role": "tool", "results": results})
+        reason = limit(total) if limit else None
+        if reason:  # checado após os resultados das ferramentas, mantendo o histórico válido
+            new.append({"role": "assistant", "tool_calls": [],
+                        "text": f"[Interrompido: {reason}. Ajuste o orçamento com /budget e peça para continuar.]"})
+            return new, total
     new.append({"role": "assistant", "text": f"[Limite de {max_steps} passos atingido; peça para continuar.]",
                 "tool_calls": []})
     return new, total

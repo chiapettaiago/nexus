@@ -24,6 +24,7 @@ from nexus.core import (
     CLASSIFIER_PROMPT,
     COMPLEXITY_MODE,
     AnthropicProvider,
+    Budget,
     Completion,
     Decision,
     MockProvider,
@@ -31,7 +32,10 @@ from nexus.core import (
     OpenAIProvider,
     Provider,
     Store,
+    Usage,
     classify,
+    estimate_cost,
+    money,
     parse_classification,
     route,
     select_history,
@@ -65,6 +69,15 @@ def catalog() -> list[Model]:
     with path.open("rb") as file:
         data = tomllib.load(file)
     return [Model.model_validate(item) for item in data.get("models", [])]
+
+
+def load_budget() -> Budget:
+    """Lê [budget] de models.toml: session_usd e request_usd (USD)."""
+    path = Path(os.environ.get("XDG_CONFIG_HOME", Path.home() / ".config")) / "nexus" / "models.toml"
+    if not path.exists():
+        return Budget()
+    with path.open("rb") as file:
+        return Budget.model_validate(tomllib.load(file).get("budget", {}))
 
 
 def select(prompt: str, mode: str, provider: str | None, model: str | None):
@@ -203,10 +216,10 @@ def run(prompt: str, mode: str = "auto", provider: str | None = None, model: str
             return
         result, decision = complete(prompt, mode, provider, model, on_text=None if json_output else stream_text)
         if json_output:
-            typer.echo(json.dumps({"response": result.text, "usage": result.usage.model_dump() if result.usage else None, "decision": decision.model_dump(mode="json")}, ensure_ascii=False))
+            typer.echo(json.dumps({"response": result.text, "usage": result.usage.model_dump() if result.usage else None, "cost_usd": estimate_cost(decision.model, result.usage), "decision": decision.model_dump(mode="json")}, ensure_ascii=False))
         else:
             typer.echo()
-            show_usage(result)
+            show_usage(result, estimate_cost(decision.model, result.usage))
     except Exception as exc:  # noqa: BLE001
         fail(exc)
 
@@ -310,7 +323,8 @@ def show_tool(tool: Tool, args: dict[str, object]) -> None:
     console.print(f"[dim]⚙ {tool.name}[/dim] {tool.label(args)[:120]}", markup=True, highlight=False)
 
 
-def ai_route(text: str, mode: str, provider: str | None, model: str | None) -> Decision:
+def ai_route(text: str, mode: str, provider: str | None, model: str | None,
+             judged: list[tuple[Model, Completion]] | None = None) -> Decision:
     """Um modelo do catálogo (o mais rápido/barato) classifica a tarefa; a classificação escolhe o modelo."""
     candidates = [m for m in catalog() if (not provider or m.provider == provider) and (not model or m.id == model)]
     real = [m for m in candidates if m.provider != "mock"]
@@ -320,6 +334,8 @@ def ai_route(text: str, mode: str, provider: str | None, model: str | None) -> D
     try:
         answer = ADAPTERS[judge.provider]().complete(
             judge.id, [{"role": "user", "content": CLASSIFIER_PROMPT + text[:4000]}])
+        if judged is not None:
+            judged.append((judge, answer))  # a chamada do classificador também custa
         task = parse_classification(answer.text, text)
     except Exception:  # noqa: BLE001 - qualquer falha cai na heurística local
         console.print("[dim]Classificação por IA indisponível; usando regras locais.[/dim]")
@@ -331,22 +347,56 @@ def ai_route(text: str, mode: str, provider: str | None, model: str | None) -> D
 
 
 def agent_turn(text: str, session: str, store: Store, mode: str, provider: str | None, model: str | None,
-               permissions: Permissions) -> None:
+               permissions: Permissions, budget: Budget) -> None:
     """Um pedido ao agente nativo, com histórico persistido apenas se concluir."""
-    decision = ai_route(text, mode, provider, model)
+    spent, _ = store.cost_summary(session)
+    if budget.session_usd is not None and spent >= budget.session_usd:
+        console.print(f"[red]Orçamento da sessão esgotado ({money(spent)} de {money(budget.session_usd)}). "
+                      "Aumente com /budget session N para continuar.[/red]")
+        return
+    judged: list[tuple[Model, Completion]] = []
+    decision = ai_route(text, mode, provider, model, judged)
+    for judge, answer in judged:
+        judge_cost = estimate_cost(judge, answer.usage)
+        store.add_usage(session, answer.usage, judge_cost)
+        spent += judge_cost or 0
     root = Path.cwd().resolve()
     if decision.model.provider == "mock":
         console.print("[yellow]Nenhum modelo real configurado: o provedor mock só repete o texto e não usa ferramentas. "
                       "Crie ~/.config/nexus/models.toml (veja o README, seção Configuração).[/yellow]")
         return
-    new, usage = run_agent(ADAPTERS[decision.model.provider](), decision.model.id, root,
+    chosen = decision.model
+    if (budget.session_usd is not None or budget.request_usd is not None) and chosen.input_price is None:
+        console.print(f"[yellow]{chosen.id} não tem input_price/output_price em models.toml: "
+                      "o limite de custo não pode ser aplicado a ele.[/yellow]")
+
+    def over_budget(used: Usage) -> str | None:
+        cost = estimate_cost(chosen, used)
+        if cost is None:
+            return None
+        if budget.request_usd is not None and cost >= budget.request_usd:
+            return f"limite por pedido atingido ({money(cost)} de {money(budget.request_usd)})"
+        if budget.session_usd is not None and spent + cost >= budget.session_usd:
+            return f"orçamento da sessão atingido ({money(spent + cost)} de {money(budget.session_usd)})"
+        return None
+
+    new, usage = run_agent(ADAPTERS[chosen.provider](), chosen.id, root,
                            store.agent_messages(session), text, default_tools(), permissions,
-                           stream_text, show_tool)
+                           stream_text, show_tool, limit=over_budget)
+    cost = estimate_cost(chosen, usage if usage.input_tokens else None)
     store.add_agent(session, new)
-    store.add_usage(session, usage if usage.input_tokens else None)
+    store.add_usage(session, usage if usage.input_tokens else None, cost)
     typer.echo()
-    console.print(f"[dim]{decision.model.provider}/{decision.model.id}[/dim]")
-    show_usage(Completion(text="", usage=usage if usage.input_tokens else None))
+    console.print(f"[dim]{chosen.provider}/{chosen.id}[/dim]")
+    show_usage(Completion(text="", usage=usage if usage.input_tokens else None), cost)
+    show_session_cost(store, session, budget)
+
+
+def show_session_cost(store: Store, session: str, budget: Budget) -> None:
+    total, unknown = store.cost_summary(session)
+    limit = f" de {money(budget.session_usd)}" if budget.session_usd is not None else ""
+    note = f" ({unknown} requisição(ões) sem preço não contadas)" if unknown else ""
+    console.print(f"[dim]Custo estimado da sessão: {money(total)}{limit}{note}[/dim]")
 
 
 def stream_text(chunk: str) -> None:
@@ -354,13 +404,13 @@ def stream_text(chunk: str) -> None:
     sys.stdout.flush()
 
 
-def show_usage(result: Completion) -> None:
+def show_usage(result: Completion, cost: float | None = None) -> None:
     usage = result.usage
     if usage is None:
         console.print("[dim]Tokens: indisponíveis para esta resposta.[/dim]")
         return
     cached = usage.cached_input_tokens if usage.cached_input_tokens is not None else "indisponível"
-    console.print(f"[dim]Tokens · entrada: {usage.input_tokens} · saída: {usage.output_tokens} · cache de entrada: {cached}[/dim]")
+    console.print(f"[dim]Tokens · entrada: {usage.input_tokens} · saída: {usage.output_tokens} · cache de entrada: {cached} · custo: {money(cost)}[/dim]")
 
 
 def show_welcome(session: str, mode: str, provider: str | None) -> None:
@@ -405,6 +455,8 @@ def show_welcome(session: str, mode: str, provider: str | None) -> None:
 def chat(provider: str | None = None, model: str | None = None, mode: str = "auto",
          session: str | None = None, history_turns: Annotated[int | None, typer.Option(min=0)] = None,
          agent: str = "nexus",
+         max_cost: Annotated[float | None, typer.Option(min=0.0001, help="Limite de custo da sessão em USD (exige preços em models.toml).")] = None,
+         max_request_cost: Annotated[float | None, typer.Option(min=0.0001, help="Limite de custo por pedido em USD.")] = None,
          approve: Annotated[str, typer.Option(help="ask: pergunta edições e comandos; edits: aprova edições; all: aprova tudo (use com cuidado).")] = "ask"):
     if mode == "multi":
         console.print("Use nexus run --mode multi para tarefas em múltiplas etapas.")
@@ -414,6 +466,12 @@ def chat(provider: str | None = None, model: str | None = None, mode: str = "aut
     except ValueError as exc:
         console.print(str(exc), style="red")
         raise typer.Exit(1) from None
+    try:
+        budget = load_budget()
+    except (OSError, ValueError) as exc:
+        console.print(f"Configuração [budget] inválida ({type(exc).__name__}).", style="red")
+        raise typer.Exit(1) from None
+    budget = Budget(session_usd=max_cost or budget.session_usd, request_usd=max_request_cost or budget.request_usd)
     store = Store()
     try:
         if session:
@@ -435,7 +493,7 @@ def chat(provider: str | None = None, model: str | None = None, mode: str = "aut
             if text in {"/exit", "/quit"}:
                 break
             if text == "/help":
-                console.print("/help · /status · /usage · /context N|all · /agent nexus|api|auto|codex|claude · /approve ask|edits|all · /exit")
+                console.print("/help · /status · /usage · /context N|all · /agent nexus|api|auto|codex|claude · /approve ask|edits|all · /budget · /exit")
                 continue
             if text == "/status":
                 console.print(f"Sessão: {session}; modo: {mode}; provedor: {provider or 'automático'}")
@@ -443,6 +501,21 @@ def chat(provider: str | None = None, model: str | None = None, mode: str = "aut
             if text == "/usage":
                 count, known, inp, out, cached = store.usage_summary(session)
                 console.print(f"Requisições: {count}; com métricas: {known}; entrada: {inp}; saída: {out}; cache de entrada: {cached}. Totais incluem apenas métricas disponíveis.")
+                show_session_cost(store, session, budget)
+                continue
+            if text == "/budget" or text.startswith("/budget "):
+                parts = text.split()
+                if len(parts) == 1:
+                    console.print(f"Limite da sessão: {money(budget.session_usd) if budget.session_usd else 'sem limite'}; "
+                                  f"por pedido: {money(budget.request_usd) if budget.request_usd else 'sem limite'}.")
+                    show_session_cost(store, session, budget)
+                elif len(parts) == 3 and parts[1] in {"session", "request"} and (
+                        parts[2] == "off" or parts[2].replace(".", "", 1).isdecimal() and float(parts[2]) > 0):
+                    amount = None if parts[2] == "off" else float(parts[2])
+                    budget = budget.model_copy(update={f"{parts[1]}_usd": amount})
+                    console.print("Orçamento atualizado para esta conversa (não altera models.toml).")
+                else:
+                    console.print("Use /budget, /budget session N|off ou /budget request N|off (USD).")
                 continue
             if text.startswith("/context "):
                 value = text.split(maxsplit=1)[1].strip().lower()
@@ -477,7 +550,7 @@ def chat(provider: str | None = None, model: str | None = None, mode: str = "aut
                 continue
             if agent == "nexus":
                 try:
-                    agent_turn(text, session, store, mode, provider, model, permissions)
+                    agent_turn(text, session, store, mode, provider, model, permissions, budget)
                 except KeyboardInterrupt:
                     console.print("\n[yellow]Interrompido; este pedido não foi salvo no histórico.[/yellow]")
                 except Exception as exc:  # noqa: BLE001
@@ -499,14 +572,19 @@ def chat(provider: str | None = None, model: str | None = None, mode: str = "aut
                 except ValueError as exc:
                     console.print(str(exc), markup=False)
                 continue
+            if budget.session_usd is not None and store.cost_summary(session)[0] >= budget.session_usd:
+                console.print("[red]Orçamento da sessão esgotado. Aumente com /budget session N.[/red]")
+                continue
             try:
                 result, decision = complete(text, mode, provider, model, store.messages(session), history_turns, stream_text)
                 store.add(session, "user", text)
                 store.add(session, "assistant", result.text)
-                store.add_usage(session, result.usage)
+                cost = estimate_cost(decision.model, result.usage)
+                store.add_usage(session, result.usage, cost)
                 typer.echo()
                 console.print(f"[dim]{decision.model.provider}/{decision.model.id}[/dim]")
-                show_usage(result)
+                show_usage(result, cost)
+                show_session_cost(store, session, budget)
             except KeyboardInterrupt:
                 console.print("\n[yellow]Resposta interrompida; histórico não salvo.[/yellow]")
             except Exception as exc:  # noqa: BLE001
