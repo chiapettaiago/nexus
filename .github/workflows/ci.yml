@@ -1,0 +1,15 @@
+name: CI
+on: [push, pull_request]
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - run: pip install -e '.[dev,openai,anthropic]'
+      - run: ruff check .
+      - run: mypy src
+      - run: pytest -q
+      - name: Testa o instalador
+        run: ./scripts/install.sh --prefix "$RUNNER_TEMP/nexus" && "$RUNNER_TEMP/nexus/bin/nexus" version

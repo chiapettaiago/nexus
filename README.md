@@ -1,0 +1,143 @@
+# Nexus CLI
+
+Fundação inicial de um CLI multiprovedor para conversas e seleção de modelos. O projeto possui um fluxo inicial de alterações mediante aprovação, mas ainda não é um agente de programação completo: não delega ao Codex/Claude Code nem faz controle de custos. Veja [IMPLEMENTATION_PLAN.md](IMPLEMENTATION_PLAN.md) para progresso e pendências.
+
+## Instalação
+
+### A partir do GitHub (qualquer máquina)
+
+Requer Linux ou macOS, Python 3.12+ com `venv` e `git`. Substitua `DONO/REPO` pelo seu repositório:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/DONO/REPO/main/scripts/install.sh | sh -s -- --repo DONO/REPO
+# versão fixa: acrescente --ref v0.1.0 (tag, branch ou commit)
+```
+
+Ou, com um gerenciador de ferramentas: `pipx install 'nexus-agent-cli[openai,anthropic] @ git+https://github.com/DONO/REPO.git'` (ou `uv tool install`). Para atualizar, repita o comando. Repositório privado exige credenciais git já configuradas na máquina (o `curl` do script também precisa de acesso; nesse caso clone e rode `./scripts/install.sh --repo DONO/REPO`). Em cada máquina ainda é preciso criar `~/.config/nexus/models.toml` e rodar `nexus auth login openai|anthropic`; chaves e configuração não vêm com a instalação. Revise o script antes de executar um `curl | sh`.
+
+### A partir de uma cópia local
+
+Requer Linux ou macOS, Python 3.12 ou superior com suporte a `venv`, e acesso ao índice de pacotes Python. Copie o diretório completo do projeto para o servidor e execute nele:
+
+```bash
+./scripts/install.sh
+```
+
+O instalador cria um ambiente isolado em `${XDG_DATA_HOME:-~/.local/share}/nexus-cli` e o comando `~/.local/bin/nexus`, incluindo os SDKs OpenAI e Anthropic. Não precisa de privilégios administrativos. Para selecionar uma instalação específica do Python, use `./scripts/install.sh --python python3.12`.
+
+Se `~/.local/bin` ainda não estiver no PATH, execute na sessão atual:
+
+```bash
+export PATH="$HOME/.local/bin:$PATH"
+nexus version
+```
+
+Para manter o PATH nas próximas sessões, adicione a linha `export` a `~/.profile` (ou ao arquivo de inicialização do shell usado no servidor) e inicie uma nova sessão. O script informa o caminho exato e não altera arquivos de configuração do shell.
+
+Para disponibilizar o comando a todos os usuários, um administrador pode escolher um prefixo compartilhado, por exemplo:
+
+```bash
+sudo ./scripts/install.sh --prefix /opt/nexus
+# Adicione /opt/nexus/bin ao PATH dos usuários por meio da configuração do servidor.
+```
+
+O diretório de instalação deve ser gravável pelo usuário que executa o instalador; para instalação compartilhada, restrinja a gravação aos administradores. Atualize repetindo o mesmo comando com o código novo. Para remover, exclua o link `bin/nexus` e o ambiente `lib/nexus-cli` do prefixo; na instalação por usuário, remova `~/.local/bin/nexus` e `${XDG_DATA_HOME:-$HOME/.local/share}/nexus-cli`. As sessões e configurações em diretórios XDG separados não são removidas.
+
+Alternativamente, instale com `pipx install '.[openai,anthropic]'` ou `uv tool install '.[openai,anthropic]'` e configure no PATH o diretório de executáveis indicado pela ferramenta. Sem configuração de modelo, o CLI usa apenas o provedor `mock`, que devolve o texto recebido e não é uma IA.
+
+## Configuração e autenticação
+
+Crie `~/.config/nexus/models.toml` (ou `$XDG_CONFIG_HOME/nexus/models.toml`):
+
+```toml
+[[models]]
+id = "IDENTIFICADOR_OFICIAL_DO_MODELO"
+provider = "openai" # ou anthropic
+context_window = 128000 # informe o valor verificado para o modelo
+quality = 0.7 # pontuação local de 0 a 1
+latency = 0.5 # pontuação local de 0 a 1
+# cost = 0.5 # pontuação relativa de 0 a 1, não preço monetário
+# capabilities = ["coding"] # afinidade declarada, aumenta levemente a pontuação em tarefas de código
+```
+
+Use identificadores e janelas confirmados na documentação do provedor. Para cadastrar a chave sem exibi-la no terminal:
+
+```bash
+nexus auth login openai
+nexus auth login anthropic
+nexus auth status
+nexus auth logout openai
+```
+
+O comando solicita a chave com entrada oculta e a guarda no cofre do sistema (Secret Service no Linux, Keychain no macOS ou Windows Credential Locker). A disponibilidade depende de um cofre instalado, desbloqueado e acessível à sessão; em servidores sem interface gráfica talvez seja necessário configurar um serviço Secret Service. O Nexus não recorre a arquivo em texto puro. Alternativamente, configure `OPENAI_API_KEY` ou `ANTHROPIC_API_KEY` no ambiente por um mecanismo seguro; essa variável tem prioridade sobre a chave salva. `logout` remove somente a chave do cofre, não a variável de ambiente. `nexus auth status` indica presença, sem validar credenciais. Assinaturas de produtos não implicam acesso ou créditos à API; consulte as condições do provedor.
+
+## Uso
+
+```bash
+nexus doctor
+nexus models list
+nexus route 'Analise este código' --json
+nexus run 'Olá' --json
+nexus chat
+nexus sessions list
+nexus sessions resume ID
+nexus sessions delete ID
+```
+
+`--provider` e `--model` estão disponíveis em `run`, `route` e `chat`; `--mode` aceita auto, eco, fast e max para ponderação. A seleção usa metadados declarados, não garante disponibilidade ou qualidade. Valores de custo ausentes recebem pontuação neutra e não são tratados como gratuitos. Custos reais não são estimados.
+
+As sessões interativas armazenam mensagens em SQLite sob `$XDG_DATA_HOME/nexus` ou `~/.local/share/nexus`; não insira segredos ou dados que não deseje guardar. A sessão é enviada ao provedor selecionado. O arquivo é criado com permissões restritas em sistemas POSIX. Nenhuma proteção completa contra dados sensíveis ou injeção de prompt está implementada. Não há sandbox nem leitura automática do projeto. O comando `develop` permite leitura e edição restritas aos arquivos informados e mediante aprovação.
+
+## Desenvolvimento
+
+```bash
+uv sync --extra dev --extra openai --extra anthropic
+uv run pytest
+uv run ruff check .
+uv run mypy src
+```
+
+Os adaptadores usam as interfaces oficiais [Responses API](https://platform.openai.com/docs/api-reference/responses) e [Anthropic Messages SDK](https://platform.claude.com/docs/en/api/sdks/python). Chamadas reais podem gerar cobrança. Testes locais usam mocks.
+
+## Consumo de tokens e contexto
+
+Após cada resposta, o Nexus exibe os tokens informados pelo provedor: entrada total, saída e entrada lida do cache quando disponível. O consumo do mock é indisponível. A resposta JSON de `nexus run --json` inclui `usage`; `null` significa indisponível, não zero. Na conversa, `/usage` mostra totais acumulados da sessão apenas para chamadas com métricas disponíveis, inclusive após retomá-la. Custos monetários não são calculados. As respostas de texto são exibidas em streaming; o consumo aparece após a resposta, quando o provedor disponibiliza as métricas. `nexus run --json` aguarda a resposta completa para preservar um único objeto JSON.
+
+Por padrão, todo o histórico da sessão é enviado. Para reduzir chamadas longas, use `nexus chat --history-turns 5` ou `/context 5` durante a conversa para enviar apenas os cinco turnos anteriores. `/context 0` envia apenas a próxima mensagem; `/context all` restaura o histórico completo. As mensagens antigas permanecem salvas e podem ser retomadas. Reduzir contexto pode omitir informações importantes e prejudicar a resposta; ajuste conforme a tarefa. Não há garantia de qualidade ou economia quantificada. As chamadas não usam compactação automática nem solicitam cache adicional.
+
+## Tarefas em vários modelos
+
+Execute `nexus run "Sua tarefa" --mode multi` para gerar, em sequência, um plano, uma elaboração e uma revisão final. Cada etapa seleciona automaticamente um modelo do catálogo: o planejamento usa a ponderação `fast`; a elaboração e a revisão usam `max`. A seleção depende das pontuações declaradas em `models.toml`; não mede qualidade real nem garante que modelos diferentes sejam escolhidos. Cadastre pelo menos dois modelos para permitir escolhas diferentes.
+
+Cada etapa envia o pedido e os resultados anteriores ao modelo escolhido, inclusive entre provedores diferentes. Use esse modo somente quando puder compartilhar o conteúdo com todos os provedores cadastrados. São três chamadas potencialmente cobradas; o consumo é apresentado por etapa quando fornecido. Não há limite de custo automático. `--json` retorna as etapas em um único objeto. O fluxo produz texto: não edita arquivos, não executa testes nem é uma orquestração de agentes autônomos. No momento, `multi` está disponível em `run`, não no chat interativo.
+
+## Desenvolver alterações no projeto
+
+No diretório do projeto, com um modelo real configurado em `models.toml` e autenticado:
+
+```bash
+nexus develop "Corrija a validação de entrada" --file src/app.py --file tests/test_app.py --test "pytest -q"
+```
+
+Repita `--file` para cada arquivo que autoriza o Nexus a ler e alterar. O comando informa o provedor e pede aprovação antes de enviar o conteúdo, antes de gerar a proposta e antes de aplicar o diff. Pode criar arquivos novos em diretórios existentes. Arquivos sensíveis, links simbólicos e caminhos fora do workspace são bloqueados; as regras de `.gitignore` e `.nexusignore` são aplicadas conservadoramente. Arquivos modificados desde a leitura impedem a aplicação. A opção `--test` é fornecida pelo usuário e exige confirmação própria; o processo roda sem shell, mas tem os privilégios e acesso à rede do usuário. Uma revisão textual opcional do diff é feita pelo mesmo modelo.
+
+Limitações: não há sandbox do sistema operacional, isolamento contra alterações simultâneas, transação entre arquivos ou garantia contra injeção de instruções. Em caso de erro durante a escrita, algumas alterações já podem ter sido aplicadas; confira o estado dos arquivos. O fluxo não descobre arquivos automaticamente, não aplica patches parciais, não faz correções automáticas após testes e não coordena agentes externos. O comando `run --mode multi` continua sendo um fluxo textual separado.
+
+## Agente nativo (padrão, estilo opencode)
+
+`nexus` (ou `nexus chat`) abre um agente com loop de ferramentas: o modelo explora o projeto, edita, roda comandos e continua até concluir, sem que você liste arquivos. Ferramentas: `read`, `list`, `glob`, `grep` (livres, confinadas ao workspace, respeitam `.gitignore`/`.nexusignore` e bloqueiam segredos), `edit`, `write` e `bash` (pedem aprovação mostrando o diff ou o comando). Responda `s` (uma vez), `a` (sempre nesta sessão para aquele tipo) ou `n`. Se negar, o modelo é informado e muda de abordagem.
+
+- `--approve ask|edits|all` (ou `/approve`): `edits` aprova edições automaticamente e ainda pergunta por comandos; `all` aprova tudo, use só em ambiente descartável.
+- Escolha do modelo: com dois ou mais modelos reais no catálogo, o mais rápido/barato classifica cada pedido (categoria e complexidade: trivial a very_high) e a complexidade define o peso do roteamento (trivial favorece custo, high/very_high favorecem qualidade). Isso adiciona uma chamada curta por pedido; se falhar, usam-se as regras locais. `--model` fixa o modelo e dispensa a classificação. A escolha depende das pontuações `quality`, `latency` e `cost` que você declara em `models.toml`; não há medição real.
+- Instruções do projeto: `AGENTS.md`, `NEXUS.md` ou `CLAUDE.md` na raiz entram no prompt de sistema.
+- O histórico (incluindo chamadas de ferramenta) é salvo na sessão e retomado com `nexus sessions resume ID`. Um pedido interrompido com Ctrl+C não é salvo. Limite de 40 passos por pedido.
+- Requer modelo OpenAI ou Anthropic com suporte a ferramentas; com `mock` apenas ecoa o texto. `/agent api` volta ao chat de texto, e `/agent codex|claude|auto` delega aos agentes externos descritos abaixo.
+- Limitações: sem sandbox do sistema operacional. `bash` roda com seus privilégios e acesso à rede após aprovação, e `sudo` é recusado. Os adaptadores de ferramentas foram testados com mocks, não contra os serviços reais. Chamadas reais geram cobrança.
+
+## Tarefas em linguagem natural com agentes oficiais
+
+No diretório do projeto, execute `nexus` e digite a tarefa, por exemplo: `Implemente autenticação e execute os testes`. O Nexus usa regras simples para encaminhar tarefas de código ao Codex CLI interativo se estiver instalado; caso contrário, tenta o Claude Code. Outras solicitações são enviadas à API configurada. Se uma tarefa exigir ação no projeto e nenhum agente estiver instalado, o Nexus informa a limitação; `/agent api` permite solicitar uma resposta em texto. A seleção automática verifica apenas a presença do executável, não autenticação, qualidade ou disponibilidade do serviço. Não há troca automática em caso de erro, pois a tarefa pode já ter produzido efeitos.
+
+Para escolher explicitamente: `nexus agent "Implemente a funcionalidade" --agent codex` ou `--agent claude`. Também é possível iniciar `nexus chat --agent claude` e digitar a tarefa na sessão. Instale e autentique o CLI oficial escolhido por seus próprios mecanismos (`codex login` ou o fluxo oficial do Claude Code); o Claude Code recebe a chave Anthropic cadastrada, se disponível, pela variável de ambiente do processo e pode pedir aprovação para utilizá-la. O Codex usa sua própria autenticação oficial; execute `nexus auth login codex` para encaminhar a chave OpenAI configurada ao login oficial, após confirmação, ou use uma sessão Codex já autenticada. Uma sessão interativa do agente abre em primeiro plano e cuida das próprias ferramentas, permissões e aprovações; ao sair dela você retorna ao Nexus. O Codex é iniciado com sandbox `workspace-write` e política de aprovação `on-request`, e Claude Code com modo de permissão `default`. Regras e configurações locais do agente ainda se aplicam; não há garantia de aprovação para cada alteração do Codex. As sessões, histórico e uso dos agentes são gerenciados pelos próprios CLIs e não integram `/usage` ou o histórico SQLite do Nexus. O comando exige terminal interativo. Dentro da sessão use `/agent api`, `/agent codex`, `/agent claude` ou `/agent auto` para escolher. `nexus chat` sem `--agent` mantém a conversa por API anterior.
+
+O roteamento de modelos de API usa qualidade, latência e custo relativo definidos no catálogo; a capacidade declarada `coding` acrescenta uma pequena preferência em tarefas de programação. A classificação é baseada em palavras e pode falhar; use `/agent api` para obter código em texto ou `/agent codex` / `/agent claude` para forçar um agente. Não há medição automática de qualidade nem garantia de escolher o melhor modelo. As APIs em `chat` geram texto e não aplicam alterações no projeto.
