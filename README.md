@@ -1,19 +1,64 @@
 # Nexus CLI
 
-Fundação inicial de um CLI multiprovedor para conversas e seleção de modelos. O projeto possui um fluxo inicial de alterações mediante aprovação, mas ainda não é um agente de programação completo: não delega ao Codex/Claude Code nem faz controle de custos. Veja [IMPLEMENTATION_PLAN.md](IMPLEMENTATION_PLAN.md) para progresso e pendências.
+CLI multiprovedor (OpenAI e Anthropic) com agente de programação nativo no terminal, no estilo opencode: lê e busca no projeto, edita arquivos e executa comandos mediante aprovação, e escolhe o modelo por tarefa e complexidade. Também pode delegar ao Codex ou Claude Code. Não faz controle de custos nem usa sandbox. Veja [IMPLEMENTATION_PLAN.md](IMPLEMENTATION_PLAN.md) para progresso e pendências.
 
 ## Instalação
 
-### A partir do GitHub (qualquer máquina)
+### A partir do GitHub (recomendado)
 
-Requer Linux ou macOS, Python 3.12+ com `venv` e `git`. Instale com:
+Repositório: <https://github.com/chiapettaiago/nexus>
+
+**Pré-requisitos** (em cada máquina): Linux ou macOS, `git`, `curl` e Python 3.12 ou superior com suporte a `venv` (no Debian/Ubuntu: `sudo apt install python3-venv git curl`). Não exige privilégios administrativos.
+
+**1. Instalar**
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/chiapettaiago/nexus/main/scripts/install.sh | sh -s -- --repo chiapettaiago/nexus
-# versão fixa: acrescente --ref v0.1.0 (tag, branch ou commit)
 ```
 
-Ou, com um gerenciador de ferramentas: `pipx install 'nexus-agent-cli[openai,anthropic] @ git+https://github.com/chiapettaiago/nexus.git'` (ou `uv tool install`). Para atualizar, repita o comando. Repositório privado exige credenciais git já configuradas na máquina (o `curl` do script também precisa de acesso; nesse caso clone e rode `./scripts/install.sh --repo chiapettaiago/nexus`). Em cada máquina ainda é preciso criar `~/.config/nexus/models.toml` e rodar `nexus auth login openai|anthropic`; chaves e configuração não vêm com a instalação. Revise o script antes de executar um `curl | sh`.
+O script cria um ambiente isolado em `~/.local/share/nexus-cli`, instala o Nexus com os SDKs OpenAI e Anthropic e cria o comando `~/.local/bin/nexus`. Se esse diretório não estiver no PATH, o script mostra a linha `export PATH=...` para a sessão e para o `~/.profile`. Prefira revisar o script antes de executá-lo: baixe-o (`curl -fsSLO <url>`), leia e rode com `sh install.sh --repo chiapettaiago/nexus`.
+
+**2. Verificar**
+
+```bash
+nexus version
+nexus doctor
+```
+
+**3. Configurar (por máquina)**
+
+A instalação não leva chaves nem configuração. Em cada máquina:
+
+```bash
+nexus auth login openai       # e/ou anthropic; a chave vai para o cofre do sistema
+nexus models list             # exige ~/.config/nexus/models.toml (veja "Configuração e autenticação")
+```
+
+Sem `models.toml`, o Nexus usa apenas o provedor `mock`, que repete o texto.
+
+**Opções do instalador**
+
+| Opção | Efeito |
+|---|---|
+| `--ref v0.1.0` | Instala uma tag, branch ou commit específico (padrão: branch principal) |
+| `--prefix /opt/nexus` | Instalação compartilhada em `/opt/nexus/{bin,lib}` |
+| `--python python3.12` | Escolhe o interpretador Python |
+| `NEXUS_REPO`, `NEXUS_REF` | Variáveis de ambiente equivalentes a `--repo` e `--ref` |
+
+**Alternativas sem o script**
+
+```bash
+pipx install 'nexus-agent-cli[openai,anthropic] @ git+https://github.com/chiapettaiago/nexus.git'
+uv tool install 'nexus-agent-cli[openai,anthropic] @ git+https://github.com/chiapettaiago/nexus.git'
+```
+
+**Atualizar**: repita o comando de instalação (o script usa `pip install --upgrade`; com pipx, `pipx reinstall nexus-agent-cli`). As sessões e configurações são preservadas.
+
+**Desinstalar**: `rm ~/.local/bin/nexus && rm -rf ~/.local/share/nexus-cli`. Sessões (`~/.local/share/nexus`), configuração (`~/.config/nexus`) e chaves no cofre não são removidas; use `nexus auth logout openai|anthropic` antes, se desejar.
+
+**Repositório privado**: o `curl` anônimo não consegue baixar o script. Clone com suas credenciais (por exemplo, `git clone git@github.com:chiapettaiago/nexus.git`) e rode `./scripts/install.sh --repo chiapettaiago/nexus`; o `pip` usará HTTPS, então configure um credential helper ou um token do GitHub no git da máquina. Se o repositório for público, nada disso é necessário.
+
+**Problemas comuns**: `ensurepip`/`venv` ausente → instale `python3-venv`; "Python 3.12 é necessário" → use `--python` com uma versão adequada; `nexus: command not found` → adicione `~/.local/bin` ao PATH.
 
 ### A partir de uma cópia local
 
