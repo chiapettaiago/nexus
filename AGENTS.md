@@ -6,7 +6,7 @@ Nexus CLI (`nexus-agent-cli`): CLI multiprovedor em Python (>=3.12) para convers
 
 ```bash
 uv sync --extra dev --extra openai --extra anthropic   # ambiente
-uv run pytest                                          # testes (32, todos mockados)
+uv run pytest                                          # testes (todos mockados)
 uv run ruff check .                                    # lint (line-length 100)
 uv run mypy src                                        # tipos (check_untyped_defs)
 uv run nexus ...                                       # ou: python -m nexus
@@ -16,7 +16,7 @@ Rode pytest, ruff e mypy após qualquer alteração; hoje os três passam limpos
 
 ## Estrutura
 
-- `src/nexus/cli.py`: app Typer (`run`, `route`, `chat`, `develop`, `agent`, `models`, `providers`, `sessions`, `auth`, `doctor`, `version`). `nexus` sem argumentos abre `chat(agent="nexus")`. Também contém o catálogo de modelos (`catalog()` lê `$XDG_CONFIG_HOME/nexus/models.toml`; sem arquivo, só o modelo `mock`), o loop interativo com comandos `/` e o modo `multi`.
+- `src/nexus/cli.py`: app Typer (`run`, `route`, `chat`, `develop`, `agent`, `models`, `providers`, `sessions`, `auth`, `config`, `update`, `doctor`, `version`). `nexus` sem argumentos abre `chat(agent="nexus")`. Também contém o catálogo de modelos (`catalog()` lê `$XDG_CONFIG_HOME/nexus/models.toml`; sem arquivo, só o modelo `mock`), o loop interativo com comandos `/` e o modo `multi`.
 - `src/nexus/core.py`: `classify` (heurística por regex), `route` (pontuação ponderada por modo `auto|eco|fast|max` usando `quality`/`latency`/`cost` declarados), modelos Pydantic (`Model`, `Decision`, `Usage`, `Step`, `ToolCall`), protocolo `Provider` (`complete` para texto, `step` para o agente), `MockProvider`, `OpenAIProvider` (Responses API), `AnthropicProvider` (Messages) e `Store` (SQLite).
 - `src/nexus/agent.py`: `run_agent` (loop modelo → ferramentas → resultados, limite de 40 passos), `Permissions` (modos `ask|edits|all` e escolha "sempre" por tipo), `build_system` (prompt de sistema + ambiente + primeiro arquivo existente entre `AGENTS.md`, `NEXUS.md`, `CLAUDE.md`, limitado a 20 000 caracteres).
 - `src/nexus/tools.py`: ferramentas `read`, `list`, `glob`, `grep` (livres) e `edit`, `write`, `bash` (exigem aprovação), confinadas ao workspace. `resolve()` bloqueia fuga do workspace e arquivos sensíveis; `walk()` respeita `.gitignore`/`.nexusignore`.
@@ -33,7 +33,9 @@ Rode pytest, ruff e mypy após qualquer alteração; hoje os três passam limpos
 - Todo caminho vindo do modelo passa por `tools.resolve()`; não acesse o sistema de arquivos com caminhos crus.
 - Erros de provedor podem conter dados de requisição ou credenciais: exiba apenas `type(exc).__name__` (ver `fail()` e o `except` em `chat`). Nunca imprima, registre ou persista chaves; não crie fallback em arquivo de texto para credenciais.
 - Persistência de um pedido do agente só ocorre em caso de sucesso; Ctrl+C descarta o pedido.
-- Custos monetários não são calculados; `usage=None` significa "indisponível", não zero. Não introduza estimativas de custo sem pedido.
+- Custo é estimado só com preços informados em `models.toml` (`estimate_cost`); sem preço ou sem métricas é `None` ("indisponível"), nunca zero, e nenhum preço é embutido no código. `usage=None` também significa indisponível.
+- Chaves nunca entram como argumento de linha de comando (`auth login` usa prompt, `--stdin` ou `--from-env`). `config.py` regrava `models.toml` de forma atômica (sem comentários); use-o em vez de editar o arquivo no código.
+- `update.py`: autoatualização por commit do Git de origem (`direct_url.json`); a versão do pacote não muda entre commits, então a instalação exige `--force-reinstall`.
 - Estilo de código: linhas até 100 colunas pelo ruff; texto de interface, docstrings e comentários em português (alguns comentários em inglês já existem; não é necessário reescrevê-los).
 
 ## Testes
@@ -47,4 +49,4 @@ Rode pytest, ruff e mypy após qualquer alteração; hoje os três passam limpos
 - Não há sandbox: `bash` roda com os privilégios do usuário (`sudo`/`su`/`doas` são recusados). Não enfraqueça as proteções de `resolve()`, `safe_path()`, `BLOCKED_DIRS`, aprovação de edições/comandos ou recusa de links simbólicos.
 - Não adicione dependências sem necessidade; as atuais estão em `pyproject.toml` (typer, rich, pydantic, prompt-toolkit, keyring, pathspec) e `uv.lock` deve ser atualizado via `uv`.
 - Não afirme em README/plano que algo foi validado contra serviços reais: integrações foram testadas apenas com mocks. Atualize `IMPLEMENTATION_PLAN.md` e `README.md` quando mudar o escopo real do projeto.
-- O diretório não é um repositório git; não presuma histórico de commits.
+- O repositório é `github.com/chiapettaiago/nexus` (branch `main`); commits usam identidade noreply, nunca e-mail pessoal ou corporativo. Não faça push sem pedido.

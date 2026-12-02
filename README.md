@@ -98,6 +98,34 @@ Alternativamente, instale com `pipx install '.[openai,anthropic]'` ou `uv tool i
 
 ## Configuração e autenticação
 
+### Tudo pela linha de comando
+
+```bash
+# Chave: nunca como argumento (iria para o histórico do shell e para o `ps`)
+nexus auth login anthropic                          # prompt oculto
+printf '%s' "$MINHA_CHAVE" | nexus auth login openai --stdin
+nexus auth login anthropic --from-env ANTHROPIC_KEY_TMP
+nexus auth test openai                              # valida a chave (lista modelos; sem custo de tokens)
+
+# Modelos
+nexus models available anthropic                    # o que a sua conta enxerga
+nexus models add claude-sonnet-5-5 --provider anthropic --context-window 1000000 \
+    --quality 0.8 --latency 0.4 --cost 0.4 --input-price 2 --output-price 10 --cached-input-price 0.1
+nexus models list
+nexus models remove claude-sonnet-5-5
+
+# Orçamento e atualização
+nexus config set budget.session_usd 5
+nexus config set budget.request_usd 1
+nexus config set update.mode notify                 # auto | notify | off
+nexus config unset budget.session_usd
+nexus config show
+```
+
+Repetir `models add` com o mesmo `id` e provedor substitui o modelo. Os comandos regravam `models.toml` de forma atômica, com permissão `600` e cópia `models.toml.bak` do estado anterior; **comentários do arquivo não são preservados** ao regravar. Os preços (USD por 1M de tokens) devem vir da página oficial de preços do provedor; sem eles o custo não é calculado. O cofre do sistema (Secret Service/Keychain) continua obrigatório para guardar chaves; em servidores sem ele, use a variável `OPENAI_API_KEY`/`ANTHROPIC_API_KEY` no ambiente.
+
+### Arquivo `models.toml`
+
 Crie `~/.config/nexus/models.toml` (ou `$XDG_CONFIG_HOME/nexus/models.toml`):
 
 ```toml

@@ -19,6 +19,7 @@ from rich.panel import Panel
 from rich.text import Text
 
 from nexus import __version__
+from nexus import config as appconfig
 from nexus import update as updater
 from nexus.agent import Approval, Permissions, run_agent
 from nexus.core import (
@@ -57,8 +58,9 @@ models_app = typer.Typer()
 providers_app = typer.Typer()
 sessions_app = typer.Typer()
 auth_app = typer.Typer()
+config_app = typer.Typer(help="Orçamento e atualizações em models.toml.")
 for name, sub in [("models", models_app), ("providers", providers_app),
-                  ("sessions", sessions_app), ("auth", auth_app)]:
+                  ("sessions", sessions_app), ("auth", auth_app), ("config", config_app)]:
     app.add_typer(sub, name=name)
 console = Console()
 
@@ -665,7 +667,73 @@ def chat(provider: str | None = None, model: str | None = None, mode: str = "aut
 @models_app.command("list")
 def models_list():
     for model in catalog():
-        typer.echo(f"{model.provider}/{model.id}  contexto={model.context_window}")
+        price = (f"  preço(entrada/saída)={model.input_price}/{model.output_price} USD por 1M"
+                 if model.input_price is not None and model.output_price is not None else "  sem preço")
+        typer.echo(f"{model.provider}/{model.id}  contexto={model.context_window}{price}")
+
+
+@models_app.command("add")
+def models_add(
+    id: Annotated[str, typer.Argument(help="Identificador oficial do modelo no provedor.")],
+    provider: Annotated[str, typer.Option(help="openai ou anthropic.")],
+    context_window: Annotated[int, typer.Option(min=1, help="Janela de contexto verificada, em tokens.")],
+    quality: Annotated[float, typer.Option(min=0, max=1)] = 0.5,
+    latency: Annotated[float, typer.Option(min=0, max=1)] = 0.5,
+    cost: Annotated[float | None, typer.Option(min=0, max=1, help="Custo relativo 0-1 (não é preço).")] = None,
+    input_price: Annotated[float | None, typer.Option(min=0, help="USD por 1M de tokens de entrada.")] = None,
+    output_price: Annotated[float | None, typer.Option(min=0, help="USD por 1M de tokens de saída.")] = None,
+    cached_input_price: Annotated[float | None, typer.Option(min=0, help="USD por 1M de entrada em cache.")] = None,
+    coding: Annotated[bool, typer.Option(help="Declara afinidade com tarefas de código.")] = True,
+):
+    """Adiciona (ou substitui) um modelo no catálogo, sem editar o arquivo à mão."""
+    try:
+        item = Model(id=id, provider=provider, context_window=context_window, quality=quality,  # type: ignore[arg-type]
+                     latency=latency, cost=cost, input_price=input_price, output_price=output_price,
+                     cached_input_price=cached_input_price, capabilities={"coding"} if coding else set())
+        data = appconfig.load()
+        models = [m for m in data.get("models", []) if not (m.get("id") == id and m.get("provider") == provider)]
+        replaced = len(models) != len(data.get("models", []))
+        models.append(item.model_dump(exclude_none=True, exclude_defaults=False))
+        data["models"] = models
+        appconfig.save(data)
+    except (ValueError, OSError) as exc:
+        typer.echo(f"Não foi possível salvar o modelo ({type(exc).__name__}). Verifique os valores.", err=True)
+        raise typer.Exit(1) from None
+    typer.echo(f"Modelo {provider}/{id} {'substituído' if replaced else 'adicionado'} em {appconfig.config_path()}.")
+    if input_price is None or output_price is None:
+        typer.echo("Sem input_price/output_price, o custo deste modelo não é calculado nem limitado.")
+
+
+@models_app.command("remove")
+def models_remove(id: str, provider: str | None = None):
+    """Remove um modelo do catálogo."""
+    data = appconfig.load()
+    keep = [m for m in data.get("models", []) if not (m.get("id") == id and (not provider or m.get("provider") == provider))]
+    if len(keep) == len(data.get("models", [])):
+        typer.echo("Modelo não encontrado.", err=True)
+        raise typer.Exit(1)
+    data["models"] = keep
+    appconfig.save(data)
+    typer.echo("Modelo removido.")
+
+
+@models_app.command("available")
+def models_available(provider: str):
+    """Lista os modelos que a sua conta enxerga no provedor (consulta somente leitura, sem custo)."""
+    if provider not in VARIABLES:
+        raise typer.BadParameter("Escolha openai ou anthropic.")
+    try:
+        key = get_api_key(provider)
+        if provider == "anthropic":
+            from anthropic import Anthropic
+            ids = [m.id for m in Anthropic(api_key=key).models.list(limit=100).data]
+        else:
+            from openai import OpenAI
+            ids = [m.id for m in OpenAI(api_key=key).models.list().data]
+    except Exception as exc:  # noqa: BLE001
+        fail(exc)
+        return
+    typer.echo("\n".join(sorted(ids)))
 
 
 @providers_app.command("list")
@@ -675,7 +743,11 @@ def providers_list():
 
 
 @auth_app.command("login")
-def auth_login(provider: str):
+def auth_login(
+    provider: str,
+    stdin: Annotated[bool, typer.Option("--stdin", help="Lê a chave da entrada padrão (ex.: echo $K | nexus auth login openai --stdin).")] = False,
+    from_env: Annotated[str | None, typer.Option("--from-env", help="Lê a chave de uma variável de ambiente já definida.")] = None,
+):
     """Armazena uma chave no cofre do sistema, sem mostrá-la na tela."""
     if provider == "codex":
         executable = shutil.which("codex")
@@ -700,7 +772,14 @@ def auth_login(provider: str):
         return
     if provider not in VARIABLES:
         raise typer.BadParameter("Escolha openai, anthropic ou codex.")
-    key = typer.prompt("Chave de API", hide_input=True)
+    if stdin and from_env:
+        raise typer.BadParameter("Use --stdin ou --from-env, não ambos.")
+    if stdin:
+        key = sys.stdin.readline()
+    elif from_env:
+        key = os.environ.get(from_env, "")
+    else:
+        key = typer.prompt("Chave de API", hide_input=True)
     if not key.strip():
         typer.echo("A chave não pode estar vazia.", err=True)
         raise typer.Exit(1)
@@ -740,6 +819,62 @@ def auth_status():
             except CredentialError:
                 status = "cofre indisponível; variável de ambiente ausente"
         typer.echo(f"{name}: {status}")
+
+
+@auth_app.command("test")
+def auth_test(provider: str):
+    """Valida a chave consultando a lista de modelos (somente leitura, sem custo de tokens)."""
+    if provider not in VARIABLES:
+        raise typer.BadParameter("Escolha openai ou anthropic.")
+    try:
+        key = get_api_key(provider)
+        if provider == "anthropic":
+            from anthropic import Anthropic
+            Anthropic(api_key=key).models.list(limit=1)
+        else:
+            from openai import OpenAI
+            OpenAI(api_key=key).models.list()
+    except Exception as exc:  # noqa: BLE001
+        typer.echo(f"{provider}: chave inválida ou serviço indisponível ({type(exc).__name__}).", err=True)
+        raise typer.Exit(1) from None
+    typer.echo(f"{provider}: chave aceita pelo provedor.")
+
+
+@config_app.command("show")
+def config_show():
+    """Mostra orçamento e modo de atualização (sem expor chaves)."""
+    data = appconfig.load()
+    typer.echo(f"Arquivo: {appconfig.config_path()}")
+    for key in appconfig.SETTINGS:
+        table, name = key.split(".")
+        typer.echo(f"{key} = {data.get(table, {}).get(name, '(não definido)')}")
+    typer.echo(f"Modelos cadastrados: {len(data.get('models', []))}")
+
+
+@config_app.command("set")
+def config_set(key: str, value: str):
+    """Ex.: nexus config set budget.session_usd 5 · budget.request_usd 1 · update.mode notify."""
+    try:
+        data = appconfig.load()
+        appconfig.set_setting(data, key, value)
+        appconfig.save(data)
+    except (ValueError, OSError) as exc:
+        typer.echo(f"Não foi possível salvar: {exc if isinstance(exc, ValueError) else type(exc).__name__}", err=True)
+        raise typer.Exit(1) from None
+    typer.echo(f"{key} definido.")
+
+
+@config_app.command("unset")
+def config_unset(key: str):
+    """Remove uma configuração (ex.: tirar um limite de custo)."""
+    try:
+        data = appconfig.load()
+        removed = appconfig.unset_setting(data, key)
+        appconfig.save(data)
+    except (ValueError, OSError) as exc:
+        typer.echo(f"Não foi possível salvar: {exc if isinstance(exc, ValueError) else type(exc).__name__}", err=True)
+        raise typer.Exit(1) from None
+    typer.echo(f"{key} removido." if removed else f"{key} não estava definido.")
 
 
 @sessions_app.command("list")
