@@ -6,7 +6,7 @@ Fundação inicial de um CLI multiprovedor para conversas e seleção de modelos
 
 ### A partir do GitHub (qualquer máquina)
 
-Requer Linux ou macOS, Python 3.12+ com `venv` e `git`. Substitua `chiapettaiago/nexus` pelo seu repositório:
+Requer Linux ou macOS, Python 3.12+ com `venv` e `git`. Instale com:
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/chiapettaiago/nexus/main/scripts/install.sh | sh -s -- --repo chiapettaiago/nexus
