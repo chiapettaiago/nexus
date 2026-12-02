@@ -21,7 +21,7 @@ HELP
 prefix=
 repo=${NEXUS_REPO:-}
 ref=${NEXUS_REF:-}
-python_cmd=${PYTHON:-python3}
+python_cmd=${PYTHON:-}
 while [ "$#" -gt 0 ]; do
     case "$1" in
         --prefix|--python|--repo|--ref)
@@ -48,10 +48,23 @@ else
     [ -f "$project_dir/pyproject.toml" ] || { echo "Projeto não encontrado: $project_dir. Use --repo DONO/REPOSITÓRIO." >&2; exit 1; }
     source_spec="$project_dir[openai,anthropic]"
 fi
-command -v "$python_cmd" >/dev/null 2>&1 || { echo "Python não encontrado: $python_cmd" >&2; exit 1; }
-"$python_cmd" -c 'import sys; sys.exit(0 if sys.version_info >= (3, 12) else 1)' || {
-    echo "É necessário Python 3.12 ou superior; use --python para selecioná-lo." >&2; exit 1;
+ok_python() {
+    command -v "$1" >/dev/null 2>&1 && "$1" -c 'import sys, venv; sys.exit(0 if sys.version_info >= (3, 12) else 1)' >/dev/null 2>&1
 }
+if [ -n "$python_cmd" ]; then
+    ok_python "$python_cmd" || { echo "$python_cmd não existe ou não é Python 3.12+ com venv." >&2; exit 1; }
+else
+    # Usa o primeiro Python adequado já instalado, do mais novo ao mais antigo.
+    for candidate in python3.15 python3.14 python3.13 python3.12 python3 python; do
+        if ok_python "$candidate"; then python_cmd=$candidate; break; fi
+    done
+    if [ -z "$python_cmd" ]; then
+        echo "Nenhum Python 3.12+ com suporte a venv foi encontrado no PATH (procurado: python3.15 a python3.12, python3, python)." >&2
+        echo "Instale um pelo gerenciador de pacotes ou informe o caminho com --python." >&2
+        exit 1
+    fi
+    echo "Usando $python_cmd ($("$python_cmd" -c 'import sys; print(sys.version.split()[0])'))."
+fi
 
 if [ -n "$prefix" ]; then
     case "$prefix" in /*) ;; *) echo "O prefixo precisa ser um caminho absoluto." >&2; exit 2 ;; esac

@@ -8,7 +8,7 @@ CLI multiprovedor (OpenAI e Anthropic) com agente de programação nativo no ter
 
 Repositório: <https://github.com/chiapettaiago/nexus>
 
-**Pré-requisitos** (em cada máquina): Linux ou macOS, `git`, `curl` e Python 3.12 ou superior com suporte a `venv` (no Debian/Ubuntu: `sudo apt install python3-venv git curl`). Não exige privilégios administrativos.
+**Pré-requisitos** (em cada máquina): Linux ou macOS, `git`, `curl` e algum Python 3.12 ou superior com suporte a `venv` já instalado (o instalador procura sozinho `python3.15` a `python3.12`, `python3` e `python`, e usa o primeiro adequado) (no Debian/Ubuntu: `sudo apt install python3-venv git curl`). Não exige privilégios administrativos.
 
 **1. Instalar**
 
@@ -42,7 +42,7 @@ Sem `models.toml`, o Nexus usa apenas o provedor `mock`, que repete o texto.
 |---|---|
 | `--ref v0.1.0` | Instala uma tag, branch ou commit específico (padrão: branch principal) |
 | `--prefix /opt/nexus` | Instalação compartilhada em `/opt/nexus/{bin,lib}` |
-| `--python python3.12` | Escolhe o interpretador Python |
+| `--python /caminho/python` | Força um interpretador específico (por padrão é detectado) |
 | `NEXUS_REPO`, `NEXUS_REF` | Variáveis de ambiente equivalentes a `--repo` e `--ref` |
 
 **Alternativas sem o script**
@@ -58,7 +58,7 @@ uv tool install 'nexus-agent-cli[openai,anthropic] @ git+https://github.com/chia
 
 **Repositório privado**: o `curl` anônimo não consegue baixar o script. Clone com suas credenciais (por exemplo, `git clone git@github.com:chiapettaiago/nexus.git`) e rode `./scripts/install.sh --repo chiapettaiago/nexus`; o `pip` usará HTTPS, então configure um credential helper ou um token do GitHub no git da máquina. Se o repositório for público, nada disso é necessário.
 
-**Problemas comuns**: `ensurepip`/`venv` ausente → instale `python3-venv`; "Python 3.12 é necessário" → use `--python` com uma versão adequada; `nexus: command not found` → adicione `~/.local/bin` ao PATH.
+**Problemas comuns**: `ensurepip`/`venv` ausente → instale `python3-venv`; "Nenhum Python 3.12+ encontrado" → instale um (por exemplo, `dnf install python3.12`) ou aponte-o com `--python`; `nexus: command not found` → adicione `~/.local/bin` ao PATH.
 
 ### A partir de uma cópia local
 
